@@ -1,0 +1,62 @@
+{
+    "services": {
+        "llm_service": {
+            "name": "llm_service",
+            "description": "LLM服务",
+            "host": "127.0.0.1",
+            "port": 8000,
+            "url": "http://127.0.0.1:8000/chat",
+            "command": [
+                "uvicorn",
+                "llm_service.main:app",
+                "--reload",
+                "--port",
+                "8000"
+            ]
+        },
+        "tts_service": {
+            "name": "tts_service",
+            "description": "TTS服务",
+            "host": "127.0.0.1",
+            "port": 8001,
+            "url": "http://127.0.0.1:8001/speak",
+            "complete_url": "http://127.0.0.1:8001/complete",
+            "command": [
+                "uvicorn",
+                "tts_service.main:app",
+                "--reload",
+                "--port",
+                "8001"
+            ]
+        },
+        "db_service": {
+            "name": "db_service",
+            "description": "Database服务",
+            "host": "127.0.0.1",
+            "port": 8002,
+            "url": "http://127.0.0.1:8002/db/api/v1",
+            "command": [
+                "uvicorn",
+                "tinydb_service.main:app",
+                "--reload",
+                "--port",
+                "8002"
+            ]
+        },
+        "youtube_service": {
+            "name": "youtube_service",
+            "description": "YouTube字幕服务",
+            "host": "127.0.0.1",
+            "port": 8003,
+            "url": "http://127.0.0.1:8003/transcript",
+            "command": [
+                "uvicorn",
+                "youtube_service.main:app",
+                "--reload",
+                "--port",
+                "8003"
+            ]
+        }
+    },
+    "version": "1.0"
+}
