@@ -17,6 +17,16 @@ import time
 import signal
 import os
 import json
+import socket
+
+# Windows 控制台默认是 GBK/cp1252，直接 print 中文会 UnicodeEncodeError，这里强制 UTF-8
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8")
+    except (AttributeError, ValueError):
+        pass
+
+IS_WINDOWS = os.name == "nt"
 
 # clean up pycache
 import pathlib
@@ -41,46 +51,46 @@ def load_services_from_config():
     return services
 
 def check_port_in_use(port):
-    """检查端口是否被占用"""
+    """检查端口是否被占用（跨平台，直接尝试连接）"""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.settimeout(0.5)
+        return sock.connect_ex(("127.0.0.1", port)) == 0
+
+def _pids_on_port(port):
+    """返回占用指定端口的 PID 列表（跨平台）"""
+    pids = set()
     try:
-        result = subprocess.run(['lsof', '-i', f':{port}'], 
-                              capture_output=True, text=True)
-        return result.stdout != ""
-    except Exception:
-        return False
+        if IS_WINDOWS:
+            result = subprocess.run(['netstat', '-ano', '-p', 'TCP'],
+                                    capture_output=True, text=True)
+            for line in result.stdout.splitlines():
+                parts = line.split()
+                if len(parts) >= 5 and parts[0].upper() == 'TCP' \
+                        and parts[1].endswith(f':{port}') and parts[3] == 'LISTENING':
+                    pids.add(parts[4])
+        else:
+            result = subprocess.run(['lsof', '-t', '-i', f':{port}'],
+                                    capture_output=True, text=True)
+            pids.update(p for p in result.stdout.strip().split('\n') if p)
+    except Exception as e:
+        print(f"查询端口 {port} 占用进程失败: {e}")
+    return [p for p in pids if p and p != '0']
 
 def kill_processes_on_port(port):
-    """杀死占用端口的进程"""
-    try:
-        # 先尝试优雅地终止进程
-        result = subprocess.run(['lsof', '-t', '-i', f':{port}'], 
-                              capture_output=True, text=True)
-        if result.stdout:
-            pids = result.stdout.strip().split('\n')
-            for pid in pids:
-                if pid:
-                    try:
-                        os.kill(int(pid), signal.SIGTERM)
-                        print(f"已发送终止信号给占用端口 {port} 的进程 PID: {pid}")
-                    except ProcessLookupError:
-                        print(f"进程 PID: {pid} 已不存在")
-            time.sleep(2)  # 等待进程终止
-            
-            # 再次检查是否还有进程占用端口，如果有则强制杀死
-            result = subprocess.run(['lsof', '-t', '-i', f':{port}'], 
-                                  capture_output=True, text=True)
-            if result.stdout:
-                pids = result.stdout.strip().split('\n')
-                for pid in pids:
-                    if pid:
-                        try:
-                            os.kill(int(pid), signal.SIGKILL)
-                            print(f"已强制终止占用端口 {port} 的进程 PID: {pid}")
-                        except ProcessLookupError:
-                            print(f"进程 PID: {pid} 已不存在")
-                time.sleep(1)  # 等待进程终止
-    except Exception as e:
-        print(f"无法终止端口 {port} 上的进程: {e}")
+    """杀死占用端口的进程（跨平台）"""
+    for pid in _pids_on_port(port):
+        try:
+            if IS_WINDOWS:
+                subprocess.run(['taskkill', '/F', '/PID', pid],
+                               capture_output=True, text=True)
+            else:
+                os.kill(int(pid), signal.SIGTERM)
+            print(f"已终止占用端口 {port} 的进程 PID: {pid}")
+        except (ProcessLookupError, ValueError):
+            print(f"进程 PID: {pid} 已不存在")
+        except Exception as e:
+            print(f"无法终止 PID {pid}: {e}")
+    time.sleep(2)
 
 # Update service configuration if needed
 SERVICES = load_services_from_config()
@@ -129,8 +139,12 @@ def start_services():
     for name, config in SERVICES.items():
         print(f"启动 {config['description']} (端口: {config['port']})...")
         try:
-            # 启动子进程
-            process = subprocess.Popen(config["command"])
+            # 启动子进程；把裸 "uvicorn" 换成 "<当前解释器> -m uvicorn"，
+            # 这样即使没有 activate venv 也能用到 venv 里的 uvicorn
+            command = list(config["command"])
+            if command and command[0] == "uvicorn":
+                command = [sys.executable, "-m", "uvicorn", *command[1:]]
+            process = subprocess.Popen(command)
             processes[name] = process
             print(f"{config['description']} 已启动，PID: {process.pid}")
         except Exception as e:
